@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Elevation Cross Section Tool</title>
+
+<!-- FREE OPEN-SOURCE LEAFLET MAP: NO API KEY REQUIRED -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+ integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+ integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.2/proj4.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:Arial,sans-serif;background:#eef2f5;color:#222}
+.header{background:#174a7e;color:#fff;padding:14px;text-align:center}
+.header h2{margin:0;font-size:21px}
+.header p{margin:5px 0 0;font-size:12px}
+.container{display:flex;min-height:calc(100vh - 65px)}
+.sidebar{width:340px;min-width:300px;background:#fff;padding:12px;overflow-y:auto;border-right:1px solid #ccc}
+.section{margin-bottom:15px;padding-bottom:12px;border-bottom:1px solid #ddd}
+.section h3{font-size:14px;color:#174a7e;margin:5px 0 10px}
+button{width:100%;padding:11px;margin:4px 0;border:0;border-radius:5px;background:#2874a6;color:#fff;font-weight:bold;cursor:pointer}
+button:hover{background:#154360}
+button:disabled{background:#999;cursor:not-allowed}
+input{width:100%;padding:9px;margin:5px 0;border:1px solid #bbb;border-radius:4px}
+#map{flex:1;height:calc(100vh - 65px);min-height:500px;z-index:1}
+#status{background:#eaf2f8;padding:11px;font-size:13px;color:#174a7e;border-radius:4px;margin-top:10px;line-height:1.4}
+.info{font-size:12px;color:#555;line-height:1.5}
+.summary{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:10px 0}
+.summary div{background:#eaf2f8;padding:9px 4px;text-align:center;border-radius:4px;font-size:11px}
+.summary strong{display:block;font-size:15px;color:#174a7e;margin-top:5px}
+.chartPanel{background:#fff;padding:12px;margin-top:10px}
+.chartPanel h3{margin:5px 0 10px;color:#174a7e}
+.chartContainer{height:330px;position:relative}
+#chartArea{display:none}
+.leaflet-container{font-family:Arial,sans-serif}
+@media(max-width:750px){
+ .container{display:flex;flex-direction:column}
+ .sidebar{width:100%;min-width:0;max-height:none;overflow:visible;border-right:0}
+ #map{height:55vh;min-height:360px;flex:none}
+ .chartContainer{height:260px}
+}
+</style>
+</head>
+<body>
+<div class="header">
+ <h2>ELEVATION CROSS SECTION TOOL</h2>
+ <p>Terrain Profile Generation Using Copernicus GLO-30 DEM</p>
+</div>
+
+<div class="container">
+<div class="sidebar">
+ <div class="section">
+  <h3>1. UPLOAD ELEVATION CSV</h3>
+  <input type="file" id="csvFile" accept=".csv,text/csv">
+  <div class="info">Required columns (case-insensitive):<br>Grid_ID, Longitude, Latitude, Easting, Northing, Elevation</div>
+  <button onclick="loadCSV()">LOAD CSV AND PLOT POINTS</button>
+ </div>
+
+ <div class="section">
+  <h3>2. COORDINATE SYSTEM</h3>
+  <label class="info" for="utmEPSG">UTM EPSG Code used by Easting/Northing columns</label>
+  <input type="number" id="utmEPSG" value="32645" min="1">
+  <div class="info">Examples: 32645 = WGS84 / UTM Zone 45N; 32646 = WGS84 / UTM Zone 46N.<br>Ensure this matches the projection used to create your CSV.</div>
+  <button onclick="updateProjection()">APPLY UTM PROJECTION</button>
+ </div>
+
+ <div class="section">
+  <h3>3. DRAW SECTION LINE</h3>
+  <button onclick="startDrawing()" id="drawButton" disabled>DRAW SECTION LINE</button>
+  <button onclick="finishDrawing()" id="finishButton" disabled>FINISH SECTION LINE</button>
+  <button onclick="clearDrawing()">CLEAR CURRENT LINE</button>
+  <div class="info">After clicking DRAW, tap/click successive locations on the map. Use FINISH SECTION LINE when complete. On mobile, use the same buttons.</div>
+ </div>
+
+ <div class="section">
+  <h3>4. GENERATE PROFILE</h3>
+  <button onclick="generateProfile()" id="profileButton" disabled>GENERATE ELEVATION PROFILE</button>
+  <div class="info">The program selects CSV grid points within 8 metres of the drawn line. This corridor can be adjusted in the code if required.</div>
+ </div>
+
+ <div class="section">
+  <h3>5. SAVE CROSS SECTION</h3>
+  <button onclick="saveChart()">SAVE PROFILE AS PNG</button>
+  <button onclick="downloadProfileCSV()">DOWNLOAD PROFILE CSV</button>
+  <button onclick="saveSection()">SAVE SECTION PROJECT</button>
+ </div>
+
+ <div id="status">Please upload elevation CSV to begin.</div>
+ <div class="summary">
+  <div>Grid Points<strong id="totalPoints">0</strong></div>
+  <div>Line Length<strong id="lineLength">0 m</strong></div>
+  <div>Profile Points<strong id="profilePoints">0</strong></div>
+ </div>
+</div>
+<div id="map"></div>
+</div>
+
+<div class="chartPanel" id="chartArea">
+ <h3>LONGITUDINAL ELEVATION SECTION</h3>
+ <div class="chartContainer"><canvas id="profileChart"></canvas></div>
+</div>
+
+<script>
+"use strict";
+let map, elevationData=[], sectionCoordinates=[], sectionLine=null, sectionMarkers=[];
+let drawingMode=false, profileData=[], chart=null, currentProjection=32645;
+let pointLayer=null;
+
+function setStatus(message){document.getElementById("status").textContent=message;}
+
+function initMap(){
+ // OpenStreetMap base layer and free Esri World Imagery satellite layer.
+ const osm=L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{
+  maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+ });
+ const satellite=L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",{
+  maxZoom:19, attribution:'Tiles &copy; Esri and its imagery providers'
+ });
+ map=L.map("map",{center:[23.2,87.2],zoom:9,layers:[osm],doubleClickZoom:true});
+ L.control.layers({"OpenStreetMap":osm,"Satellite imagery":satellite},null,{collapsed:false}).addTo(map);
+ L.control.scale({metric:true,imperial:false}).addTo(map);
+ pointLayer=L.layerGroup().addTo(map);
+
+ map.on("click",function(e){if(drawingMode)addSectionPoint(e.latlng);});
+ map.on("dblclick",function(e){
+  if(drawingMode){L.DomEvent.preventDefault(e);finishDrawing();}
+ });
+}
+window.addEventListener("load",initMap);
+
+function updateProjection(){
+ const epsg=Number(document.getElementById("utmEPSG").value);
+ if(!Number.isInteger(epsg)||epsg<=0){alert("Enter a valid EPSG code.");return;}
+ currentProjection=epsg;
+ setStatus("UTM projection set to EPSG:"+currentProjection+". Make sure it matches the CSV Easting/Northing CRS.");
+}
+
+function normalizeKey(key){return String(key||"").replace(/^\uFEFF/,"").trim().toLowerCase().replace(/[\s_-]/g,"");}
+function loadCSV(){
+ const file=document.getElementById("csvFile").files[0];
+ if(!file){alert("Please select the elevation CSV file.");return;}
+ setStatus("Reading CSV file...");
+ Papa.parse(file,{header:true,dynamicTyping:false,skipEmptyLines:true,complete:function(results){
+  const rows=results.data||[];
+  if(!rows.length){setStatus("The CSV appears to be empty.");return;}
+  const headers=results.meta.fields||[];
+  const lookup={};headers.forEach(h=>lookup[normalizeKey(h)]=h);
+  const required=["longitude","latitude","easting","northing","elevation"];
+  const missing=required.filter(k=>!lookup[k]);
+  if(missing.length){setStatus("Missing required CSV column(s): "+missing.join(", ")+". Please check the header row.");return;}
+  const parsed=[];
+  rows.forEach(row=>{
+   const val=k=>Number(String(row[lookup[k]]??"").replace(/,/g,"").trim());
+   const lon=val("longitude"),lat=val("latitude"),east=val("easting"),north=val("northing"),elev=val("elevation");
+   if([lon,lat,east,north,elev].every(Number.isFinite)&&lon>=-180&&lon<=180&&lat>=-90&&lat<=90){
+    parsed.push({id:lookup.gridid?row[lookup.gridid]:"",lon,lat,east,north,elevation:elev});
+   }
+  });
+  if(!parsed.length){setStatus("No valid records found. Check that Longitude, Latitude, Easting, Northing and Elevation contain numeric values.");return;}
+  elevationData=parsed;
+  pointLayer.clearLayers();
+  clearDrawing(false);
+  document.getElementById("totalPoints").textContent=elevationData.length.toLocaleString();
+  // Draw a visual sample only; all CSV records remain available for profile calculations.
+  const step=Math.max(1,Math.ceil(elevationData.length/5000));
+  const bounds=[];
+  elevationData.forEach((p,i)=>{
+   bounds.push([p.lat,p.lon]);
+   if(i%step===0){
+    L.circleMarker([p.lat,p.lon],{radius:3,color:"#333",weight:0.5,fillColor:"#ffeb00",fillOpacity:0.9})
+     .bindTooltip("Grid ID: "+p.id+"<br>Elevation: "+p.elevation.toFixed(2)+" m")
+     .addTo(pointLayer);
+   }
+  });
+  if(bounds.length)map.fitBounds(bounds,{padding:[20,20],maxZoom:17});
+  document.getElementById("drawButton").disabled=false;
+  document.getElementById("profileButton").disabled=false;
+  setStatus("Successfully loaded "+elevationData.length.toLocaleString()+" valid elevation points. Yellow dots show a visual sample of the CSV grid.");
+ },error:function(err){setStatus("CSV reading error: "+err.message);}});
+}
+
+function startDrawing(){
+ if(!elevationData.length){alert("Please upload CSV first.");return;}
+ clearDrawing(false);
+ drawingMode=true;
+ map.doubleClickZoom.disable();
+ document.getElementById("drawButton").disabled=true;
+ document.getElementById("finishButton").disabled=false;
+ setStatus("Drawing mode active: click or tap successive points on the map, then press FINISH SECTION LINE.");
+}
+function addSectionPoint(position){
+ if(!drawingMode)return;
+ sectionCoordinates.push({lat:position.lat,lng:position.lng});
+ const marker=L.circleMarker(position,{radius:6,color:"#fff",weight:2,fillColor:"#e60000",fillOpacity:1})
+  .bindTooltip("Section point "+sectionCoordinates.length).addTo(map);
+ sectionMarkers.push(marker);
+ if(sectionLine)map.removeLayer(sectionLine);
+ sectionLine=L.polyline(sectionCoordinates,{color:"#e60000",weight:4,opacity:0.95}).addTo(map);
+ setStatus("Section line points: "+sectionCoordinates.length+". Continue drawing or press FINISH SECTION LINE.");
+}
+function finishDrawing(){
+ if(!drawingMode&&sectionCoordinates.length<2){setStatus("Please draw at least two points.");return;}
+ drawingMode=false;
+ if(map)map.doubleClickZoom.enable();
+ document.getElementById("drawButton").disabled=elevationData.length===0;
+ document.getElementById("finishButton").disabled=true;
+ if(sectionCoordinates.length<2){setStatus("Please draw at least two points.");return;}
+ const length=calculateLineLength();
+ document.getElementById("lineLength").textContent=length.toFixed(1)+" m";
+ setStatus("Section line completed. Length: "+length.toFixed(1)+" metres. Click GENERATE ELEVATION PROFILE.");
+}
+
+function getProjectionDefinition(epsg){
+ const code=Number(epsg);
+ if(code>=32601&&code<=32660)return "+proj=utm +zone="+(code-32600)+" +datum=WGS84 +units=m +no_defs";
+ if(code>=32701&&code<=32760)return "+proj=utm +zone="+(code-32700)+" +south +datum=WGS84 +units=m +no_defs";
+ if(code===3857)return "+proj=merc +a=6378137 +b=6378137 +lat_ts=0 +lon_0=0 +x_0=0 +y_0=0 +k=1 +units=m +nadgrids=@null +no_defs";
+ return "EPSG:"+code;
+}
+function toUTM(lon,lat){
+ const def=getProjectionDefinition(currentProjection);
+ return proj4("EPSG:4326",def,[lon,lat]);
+}
+function calculateLineLength(){
+ const line=sectionCoordinates.map(p=>toUTM(p.lng,p.lat));let total=0;
+ for(let i=1;i<line.length;i++){const dx=line[i][0]-line[i-1][0],dy=line[i][1]-line[i-1][1];total+=Math.hypot(dx,dy);}
+ return total;
+}
+function projectPointOnSegment(p,a,b){
+ const dx=b.east-a.east,dy=b.north-a.north,len2=dx*dx+dy*dy;
+ if(len2===0)return null;
+ let t=((p.east-a.east)*dx+(p.north-a.north)*dy)/len2;t=Math.max(0,Math.min(1,t));
+ const x=a.east+t*dx,y=a.north+t*dy;
+ return {t,crossDistance:Math.hypot(p.east-x,p.north-y),alongDistance:t*Math.sqrt(len2)};
+}
+function generateProfile(){
+ if(!elevationData.length){alert("Please upload elevation CSV.");return;}
+ if(sectionCoordinates.length<2){alert("Please draw a section line first.");return;}
+ if(drawingMode)finishDrawing();
+ setStatus("Calculating sectional elevation...");
+ let line;
+ try{line=sectionCoordinates.map(p=>{const xy=toUTM(p.lng,p.lat);return {east:xy[0],north:xy[1]};});}
+ catch(err){setStatus("Projection error. Check the UTM EPSG code. "+err.message);return;}
+ const cumulative=[0];
+ for(let i=1;i<line.length;i++)cumulative[i]=cumulative[i-1]+Math.hypot(line[i].east-line[i-1].east,line[i].north-line[i-1].north);
+ const SEARCH_DISTANCE=8;
+ const selected=[];
+ elevationData.forEach(p=>{
+  let best=null;
+  for(let j=0;j<line.length-1;j++){
+   const r=projectPointOnSegment(p,line[j],line[j+1]);if(!r)continue;
+   if(best===null||r.crossDistance<best.crossDistance)best={distance:cumulative[j]+r.alongDistance,crossDistance:r.crossDistance};
+  }
+  if(best&&best.crossDistance<=SEARCH_DISTANCE)selected.push({distance:best.distance,elevation:p.elevation,gridID:p.id,longitude:p.lon,latitude:p.lat,crossDistance:best.crossDistance});
+ });
+ selected.sort((a,b)=>a.distance-b.distance);
+ // Retain the point closest to the line in each approximately 10 m station bin.
+ const bins=new Map();
+ selected.forEach(p=>{const station=Math.round(p.distance/10);const old=bins.get(station);if(!old||p.crossDistance<old.crossDistance)bins.set(station,p);});
+ const filtered=Array.from(bins.values()).sort((a,b)=>a.distance-b.distance);
+ if(filtered.length<2){profileData=[];document.getElementById("profilePoints").textContent="0";setStatus("Insufficient elevation points within 8 m of the line. Draw the line closer to the yellow grid points, or increase SEARCH_DISTANCE in the code.");return;}
+ profileData=filtered;
+ document.getElementById("profilePoints").textContent=profileData.length.toLocaleString();
+ drawChart();document.getElementById("chartArea").style.display="block";
+ setStatus("Elevation profile generated successfully: "+profileData.length+" profile points.");
+ document.getElementById("chartArea").scrollIntoView({behavior:"smooth"});
+}
+function drawChart(){
+ if(chart)chart.destroy();
+ chart=new Chart(document.getElementById("profileChart").getContext("2d"),{
+  type:"line",
+  data:{datasets:[{label:"Elevation (m)",data:profileData.map(p=>({x:Number(p.distance.toFixed(2)),y:p.elevation})),borderColor:"#1565C0",backgroundColor:"rgba(21,101,192,0.15)",borderWidth:2,pointRadius:2,fill:true,tension:0}]},
+  options:{responsive:true,maintainAspectRatio:false,parsing:false,plugins:{title:{display:true,text:"Longitudinal Elevation Profile"},legend:{display:true}},scales:{x:{type:"linear",title:{display:true,text:"Distance along section (m)"}},y:{title:{display:true,text:"Elevation (m)"}}}}
+ });
+}
+function downloadBlob(blob,filename){
+ const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function saveChart(){
+ if(!chart){alert("Generate elevation profile first.");return;}
+ const a=document.createElement("a");a.download="Elevation_Cross_Section.png";a.href=chart.toBase64Image();a.click();
+}
+function downloadProfileCSV(){
+ if(!profileData.length){alert("Generate profile first.");return;}
+ const rows=profileData.map(p=>({Distance_m:p.distance,Elevation_m:p.elevation,Grid_ID:p.gridID,Longitude:p.longitude,Latitude:p.latitude,Offset_from_Line_m:p.crossDistance}));
+ downloadBlob(new Blob([Papa.unparse(rows)],{type:"text/csv;charset=utf-8;"}),"Elevation_Cross_Section.csv");
+}
+function saveSection(){
+ if(sectionCoordinates.length<2){alert("No completed section line available.");return;}
+ const project={sectionName:"Elevation Section",projection:currentProjection,lineCoordinates:sectionCoordinates,profileData:profileData,created:new Date().toISOString()};
+ downloadBlob(new Blob([JSON.stringify(project,null,2)],{type:"application/json"}),"Elevation_Section_Project.json");
+}
+function clearDrawing(showMessage=true){
+ drawingMode=false;sectionCoordinates=[];profileData=[];
+ if(map)map.doubleClickZoom.enable();
+ if(sectionLine&&map){map.removeLayer(sectionLine);sectionLine=null;}
+ sectionMarkers.forEach(m=>{if(map)map.removeLayer(m);});sectionMarkers=[];
+ document.getElementById("drawButton").disabled=elevationData.length===0;
+ document.getElementById("finishButton").disabled=true;
+ document.getElementById("lineLength").textContent="0 m";
+ document.getElementById("profilePoints").textContent="0";
+ if(chart){chart.destroy();chart=null;}
+ document.getElementById("chartArea").style.display="none";
+ if(showMessage)setStatus("Current section cleared.");
+}
+</script>
+</body>
+</html>
