@@ -1,0 +1,1178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Elevation Cross Section &amp; 3D Surface Tool</title>
+
+<!-- FREE OPEN-SOURCE LEAFLET MAP: NO API KEY REQUIRED -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+ integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+ integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.2/proj4.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/d3-delaunay@6.0.4/dist/d3-delaunay.min.js"></script>
+<!-- Plotly.js for interactive 3D Surface View -->
+<script src="https://cdn.plot.ly/plotly-2.32.0.min.js"></script>
+<!-- ExcelJS for multi-sheet .xlsx export with embedded PNG charts -->
+<script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:Arial,sans-serif;background:#eef2f5;color:#222}
+.header{background:#174a7e;color:#fff;padding:14px;text-align:center}
+.header h2{margin:0;font-size:21px}
+.header p{margin:5px 0 0;font-size:12px}
+.container{display:flex;min-height:calc(100vh - 65px)}
+.sidebar{width:355px;min-width:305px;background:#fff;padding:12px;overflow-y:auto;border-right:1px solid #ccc;max-height:calc(100vh - 65px)}
+.section{margin-bottom:15px;padding-bottom:12px;border-bottom:1px solid #ddd}
+.section h3{font-size:14px;color:#174a7e;margin:5px 0 10px}
+button{width:100%;padding:10px;margin:4px 0;border:0;border-radius:5px;background:#2874a6;color:#fff;font-weight:bold;cursor:pointer;font-size:13px}
+button:hover{background:#154360}
+button:disabled{background:#999;cursor:not-allowed}
+.btn-success{background:#1e8449}
+.btn-success:hover{background:#145a32}
+.btn-warning{background:#b9770e}
+.btn-warning:hover{background:#7e5109}
+.btn-danger{background:#a93226}
+.btn-danger:hover{background:#78281f}
+input,select{width:100%;padding:8px;margin:5px 0;border:1px solid #bbb;border-radius:4px;font-size:13px}
+#map{flex:1;height:calc(100vh - 65px);min-height:500px;z-index:1}
+#status{background:#eaf2f8;padding:11px;font-size:13px;color:#174a7e;border-radius:4px;margin-top:10px;line-height:1.4}
+.info{font-size:12px;color:#555;line-height:1.45}
+.summary{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:10px 0}
+.summary div{background:#eaf2f8;padding:9px 4px;text-align:center;border-radius:4px;font-size:11px}
+.summary strong{display:block;font-size:15px;color:#174a7e;margin-top:5px}
+.panel{background:#fff;padding:14px 16px;margin:12px;border-radius:6px;box-shadow:0 1px 4px rgba(0,0,0,0.12)}
+.panel h3{margin:2px 0 10px;color:#174a7e;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.chartContainer{height:340px;position:relative}
+#chartArea,#surface3DArea{display:none}
+#plot3D{width:100%;height:560px}
+.leaflet-container{font-family:Arial,sans-serif}
+
+/* Saved cross sections list */
+.saved-list{list-style:none;padding:0;margin:8px 0 0;max-height:200px;overflow-y:auto;border:1px solid #e0e0e0;border-radius:4px}
+.saved-item{display:flex;justify-content:space-between;align-items:center;padding:6px 8px;border-bottom:1px solid #eee;font-size:12px;background:#fafbfc}
+.saved-item:last-child{border-bottom:0}
+.saved-item-info{flex:1;padding-right:6px}
+.saved-item-info strong{color:#174a7e;display:block}
+.saved-item-actions{display:flex;gap:4px}
+.saved-item-actions button{width:auto;padding:4px 7px;margin:0;font-size:11px}
+
+/* 3D controls bar */
+.controls-3d{display:flex;flex-wrap:wrap;gap:14px;align-items:center;background:#f4f7fa;padding:8px 12px;border-radius:4px;margin-bottom:10px;font-size:12px}
+.controls-3d label{display:flex;align-items:center;gap:6px;font-weight:bold;color:#174a7e}
+.controls-3d input[type="range"]{width:130px;margin:0}
+.controls-3d select{width:auto;margin:0;padding:4px 8px}
+
+/* Elaborate Contour Elevation Labels */
+.contour-label-icon{background:transparent;border:0}
+.contour-label-major{
+ background:rgba(255,255,255,0.96);
+ border:1.5px solid #9b1c1c;
+ border-radius:4px;
+ color:#8b0000;
+ font-size:11px;
+ font-weight:800;
+ padding:2px 6px;
+ box-shadow:0 1px 5px rgba(0,0,0,0.35);
+ white-space:nowrap;
+ transform:translate(-50%,-50%);
+ display:inline-block;
+ line-height:1.2;
+}
+.contour-label-minor{
+ background:rgba(255,252,245,0.92);
+ border:1px solid #d35400;
+ border-radius:3px;
+ color:#7e3300;
+ font-size:10px;
+ font-weight:700;
+ padding:1px 4px;
+ box-shadow:0 1px 3px rgba(0,0,0,0.25);
+ white-space:nowrap;
+ transform:translate(-50%,-50%);
+ display:inline-block;
+ line-height:1.15;
+}
+
+/* Map Legend */
+.map-legend{
+ background:rgba(255,255,255,0.94);
+ padding:8px 10px;
+ border-radius:5px;
+ box-shadow:0 1px 6px rgba(0,0,0,0.3);
+ font-size:11px;
+ line-height:1.6;
+ color:#222;
+}
+.map-legend h4{margin:0 0 4px;font-size:11px;color:#174a7e;text-transform:uppercase;letter-spacing:.3px}
+.legend-row{display:flex;align-items:center;gap:7px}
+.swatch-major{width:20px;height:3px;background:#b22222;display:inline-block}
+.swatch-minor{width:20px;height:2px;background:#e67e22;display:inline-block}
+.swatch-boundary{width:20px;height:0;border-top:2.5px dashed #0b3d91;display:inline-block}
+.swatch-saved{width:20px;height:3px;background:#1e8449;display:inline-block}
+
+@media(max-width:750px){
+ .container{display:flex;flex-direction:column}
+ .sidebar{width:100%;min-width:0;max-height:none;overflow:visible;border-right:0}
+ #map{height:55vh;min-height:360px;flex:none}
+ .chartContainer{height:260px}
+ #plot3D{height:400px}
+}
+</style>
+</head>
+<body>
+<div class="header">
+ <h2>ELEVATION CROSS SECTION TOOL BY DAYAMOY GHOSH, EXECUTIVE ENGINEER WRIDD</h2>
+ <p>Terrain Profile, Contour &amp; 3D Surface Generation Using Copernicus GLO-30 DEM</p>
+</div>
+
+<div class="container">
+<div class="sidebar">
+ <div class="section">
+  <h3>1. UPLOAD ELEVATION CSV</h3>
+  <input type="file" id="csvFile" accept=".csv,text/csv">
+  <div class="info">Required columns (case-insensitive):<br>Grid_ID, Longitude, Latitude, Easting, Northing, Elevation</div>
+  <button onclick="loadCSV()">LOAD CSV AND PLOT POINTS</button>
+ </div>
+
+ <div class="section">
+  <h3>2. COORDINATE SYSTEM</h3>
+  <label class="info" for="utmEPSG">UTM EPSG Code used by Easting/Northing columns</label>
+  <input type="number" id="utmEPSG" value="32645" min="1">
+  <div class="info">Examples: 32645 = WGS84 / UTM Zone 45N; 32646 = WGS84 / UTM Zone 46N.</div>
+  <button onclick="updateProjection()">APPLY UTM PROJECTION</button>
+ </div>
+
+ <div class="section">
+  <h3>3. DRAW SECTION LINE</h3>
+  <button onclick="startDrawing()" id="drawButton" disabled>DRAW SECTION LINE</button>
+  <button onclick="finishDrawing()" id="finishButton" disabled>FINISH SECTION LINE</button>
+  <button onclick="clearDrawing()">CLEAR CURRENT LINE</button>
+  <div class="info">Click DRAW, tap/click successive points on the map, then press FINISH SECTION LINE (or double-click).</div>
+ </div>
+
+ <div class="section">
+  <h3>4. GENERATE PROFILE</h3>
+  <label class="info" for="searchDistance">Search corridor half-width (metres)</label>
+  <input type="number" id="searchDistance" value="8" min="1" step="1">
+  <button onclick="generateProfile()" id="profileButton" disabled>GENERATE ELEVATION PROFILE</button>
+  <div class="info">Selects CSV grid points within the specified distance of the drawn line.</div>
+ </div>
+
+ <div class="section">
+  <h3>5. MULTIPLE CROSS SECTIONS &amp; EXCEL EXPORT</h3>
+  <label class="info" for="sectionNameInput">Section name (for Excel sheet)</label>
+  <input type="text" id="sectionNameInput" value="CS-1" placeholder="e.g. CS-1 North">
+  <button onclick="addSectionToList()" id="addSectionButton" class="btn-success" disabled>ADD CURRENT SECTION TO LIST</button>
+  <div class="info" id="savedCountInfo">Saved sections: <strong>0</strong></div>
+  <ul class="saved-list" id="savedSectionsList" style="display:none"></ul>
+  <button onclick="exportAllToExcel()" id="exportExcelButton" class="btn-warning" disabled>EXPORT ALL TO EXCEL (.XLSX + GRAPHS)</button>
+  <button onclick="clearAllSavedSections()" id="clearSavedButton" class="btn-danger" disabled>CLEAR ALL SAVED SECTIONS</button>
+  <button onclick="saveChart()">SAVE CURRENT PROFILE AS PNG</button>
+  <button onclick="downloadProfileCSV()">DOWNLOAD CURRENT PROFILE CSV</button>
+  <button onclick="saveSection()">SAVE PROJECT AS JSON</button>
+ </div>
+
+ <div class="section">
+  <h3>6. GENERATE CONTOUR LINES &amp; BOUNDARY</h3>
+  <label class="info" for="contourInterval">Contour interval (metres)</label>
+  <input type="number" id="contourInterval" value="1" min="0.01" step="0.25">
+  <label class="info" for="contourMaxEdge">Maximum triangle edge (metres)</label>
+  <input type="number" id="contourMaxEdge" value="35" min="1" step="1">
+  <button onclick="generateContours()" id="contourButton" disabled>GENERATE CONTOUR LINES</button>
+  <button onclick="toggleContours()" id="toggleContourButton" disabled>HIDE / SHOW CONTOURS</button>
+  <button onclick="toggleBoundary()" id="toggleBoundaryButton" disabled>HIDE / SHOW BOUNDARY</button>
+  <button onclick="downloadContours()" id="downloadContourButton" disabled>DOWNLOAD CONTOURS AS GEOJSON</button>
+  <button onclick="clearContours()" id="clearContourButton" disabled>CLEAR CONTOURS</button>
+ </div>
+
+ <div class="section">
+  <h3>7. 3D SURFACE VIEW</h3>
+  <div class="info">Creates an interactive 3D TIN terrain surface using the uploaded elevation points and auto-adapts the maximum triangle edge if needed so the surface renders properly. Any current or saved section lines are overlaid in 3D.</div>
+  <button onclick="generate3DSurface()" id="surface3DButton" class="btn-success" disabled>GENERATE 3D SURFACE VIEW</button>
+ </div>
+
+ <div id="status">Please upload elevation CSV to begin.</div>
+ <div class="summary">
+  <div>Grid Points<strong id="totalPoints">0</strong></div>
+  <div>Line Length<strong id="lineLength">0 m</strong></div>
+  <div>Profile Points<strong id="profilePoints">0</strong></div>
+ </div>
+</div>
+<div id="map"></div>
+</div>
+
+<div class="panel" id="chartArea">
+ <h3>
+  <span id="chartTitle">LONGITUDINAL ELEVATION SECTION</span>
+ </h3>
+ <div class="chartContainer"><canvas id="profileChart"></canvas></div>
+</div>
+
+<div class="panel" id="surface3DArea">
+ <h3>
+  <span>3D TERRAIN SURFACE VIEW</span>
+  <span style="font-size:12px;font-weight:normal;color:#555">Drag to rotate &bull; Scroll to zoom &bull; Right-drag to pan</span>
+ </h3>
+ <div class="controls-3d">
+  <label>Vertical Exaggeration:
+   <input type="range" id="zExaggeration" min="1" max="20" step="0.5" value="8.5" oninput="update3DExaggeration()">
+   <span id="zExagLabel">8.5x</span>
+  </label>
+  <label>Colorscale:
+   <select id="surfaceColorscale" onchange="update3DStyle()">
+    <option value="Earth" selected>Earth</option>
+    <option value="Viridis">Viridis</option>
+    <option value="Portland">Portland</option>
+    <option value="Jet">Jet</option>
+    <option value="Cividis">Cividis</option>
+   </select>
+  </label>
+  <label>
+   <input type="checkbox" id="show3DSections" checked onchange="generate3DSurface()" style="width:auto;margin:0">
+   Show Section Lines
+  </label>
+  <button type="button" onclick="download3DPNG()" style="width:auto;padding:5px 10px;margin:0;font-size:12px;">
+   Save 3D as PNG
+  </button>
+ </div>
+ <div id="plot3D"></div>
+</div>
+
+<script>
+"use strict";
+let map, elevationData=[], sectionCoordinates=[], sectionLine=null, sectionMarkers=[];
+let drawingMode=false, profileData=[], chart=null, currentProjection=32645;
+let pointLayer=null, contourLayer=null, boundaryLayer=null, contourLabelLayer=null, savedLinesLayer=null;
+let contourGeoJSON=null, boundaryGeoJSON=null, contourVisible=true, boundaryVisible=true;
+let savedSections=[], sectionCounter=1;
+let last3DData=null;
+
+function setStatus(message){document.getElementById("status").textContent=message;}
+
+function setElevationPointsVisible(visible){
+ if(!pointLayer||!map)return;
+ if(visible){
+  if(!map.hasLayer(pointLayer))pointLayer.addTo(map);
+ }else{
+  if(map.hasLayer(pointLayer))map.removeLayer(pointLayer);
+ }
+}
+
+function initMap(){
+ const osm=L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{
+  maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+ });
+ const satellite=L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",{
+  maxZoom:19, attribution:'Tiles &copy; Esri and its imagery providers'
+ });
+ map=L.map("map",{center:[23.2,87.2],zoom:9,layers:[osm],doubleClickZoom:true});
+ L.control.layers({"OpenStreetMap":osm,"Satellite imagery":satellite},null,{collapsed:false}).addTo(map);
+ L.control.scale({metric:true,imperial:false}).addTo(map);
+
+ const legend=L.control({position:"bottomright"});
+ legend.onAdd=function(){
+  const div=L.DomUtil.create("div","map-legend");
+  div.innerHTML=
+   '<h4>Map Legend</h4>'+
+   '<div class="legend-row"><span class="swatch-major"></span><span>Major (Index) Contour</span></div>'+
+   '<div class="legend-row"><span class="swatch-minor"></span><span>Minor Contour</span></div>'+
+   '<div class="legend-row"><span class="swatch-boundary"></span><span>Selected Area Boundary</span></div>'+
+   '<div class="legend-row"><span class="swatch-saved"></span><span>Saved Cross Section</span></div>';
+  return div;
+ };
+ legend.addTo(map);
+
+ pointLayer=L.layerGroup().addTo(map);
+ contourLayer=L.layerGroup();
+ contourLabelLayer=L.layerGroup();
+ boundaryLayer=L.layerGroup();
+ savedLinesLayer=L.layerGroup().addTo(map);
+
+ map.on("click",function(e){if(drawingMode)addSectionPoint(e.latlng);});
+ map.on("dblclick",function(e){
+  if(drawingMode){L.DomEvent.preventDefault(e);finishDrawing();}
+ });
+}
+window.addEventListener("load",initMap);
+
+function updateProjection(){
+ const epsg=Number(document.getElementById("utmEPSG").value);
+ if(!Number.isInteger(epsg)||epsg<=0){alert("Enter a valid EPSG code.");return;}
+ currentProjection=epsg;
+ setStatus("UTM projection set to EPSG:"+currentProjection+". Make sure it matches the CSV Easting/Northing CRS.");
+}
+
+function normalizeKey(key){return String(key||"").replace(/^\uFEFF/,"").trim().toLowerCase().replace(/[\s_-]/g,"");}
+
+function loadCSV(){
+ const file=document.getElementById("csvFile").files[0];
+ if(!file){alert("Please select the elevation CSV file.");return;}
+ setStatus("Reading CSV file...");
+ Papa.parse(file,{header:true,dynamicTyping:false,skipEmptyLines:true,complete:function(results){
+  const rows=results.data||[];
+  if(!rows.length){setStatus("The CSV appears to be empty.");return;}
+  const headers=results.meta.fields||[];
+  const lookup={};headers.forEach(h=>lookup[normalizeKey(h)]=h);
+  const required=["longitude","latitude","easting","northing","elevation"];
+  const missing=required.filter(k=>!lookup[k]);
+  if(missing.length){setStatus("Missing required CSV column(s): "+missing.join(", ")+". Please check the header row.");return;}
+  const parsed=[];
+  rows.forEach(row=>{
+   const val=k=>Number(String(row[lookup[k]]??"").replace(/,/g,"").trim());
+   const lon=val("longitude"),lat=val("latitude"),east=val("easting"),north=val("northing"),elev=val("elevation");
+   if([lon,lat,east,north,elev].every(Number.isFinite)&&lon>=-180&&lon<=180&&lat>=-90&&lat<=90){
+    parsed.push({id:lookup.gridid?row[lookup.gridid]:"",lon,lat,east,north,elevation:elev});
+   }
+  });
+  if(!parsed.length){setStatus("No valid records found. Check that Longitude, Latitude, Easting, Northing and Elevation contain numeric values.");return;}
+  elevationData=parsed;
+  pointLayer.clearLayers();
+  clearDrawing(false);
+  clearContours(false);
+  document.getElementById("surface3DArea").style.display="none";
+  document.getElementById("totalPoints").textContent=elevationData.length.toLocaleString();
+  const step=Math.max(1,Math.ceil(elevationData.length/5000));
+  const bounds=[];
+  elevationData.forEach((p,i)=>{
+   bounds.push([p.lat,p.lon]);
+   if(i%step===0){
+    L.circleMarker([p.lat,p.lon],{radius:3,color:"#333",weight:0.5,fillColor:"#ffeb00",fillOpacity:0.9})
+     .bindTooltip("Grid ID: "+p.id+"<br>Elevation: "+p.elevation.toFixed(2)+" m")
+     .addTo(pointLayer);
+   }
+  });
+  if(bounds.length)map.fitBounds(bounds,{padding:[20,20],maxZoom:17});
+  document.getElementById("drawButton").disabled=false;
+  document.getElementById("profileButton").disabled=false;
+  document.getElementById("contourButton").disabled=false;
+  document.getElementById("surface3DButton").disabled=false;
+  setStatus("Successfully loaded "+elevationData.length.toLocaleString()+" valid elevation points.");
+ },error:function(err){setStatus("CSV reading error: "+err.message);}});
+}
+
+function startDrawing(){
+ if(!elevationData.length){alert("Please upload CSV first.");return;}
+ clearDrawing(false);
+ drawingMode=true;
+ map.doubleClickZoom.disable();
+ document.getElementById("drawButton").disabled=true;
+ document.getElementById("finishButton").disabled=false;
+ setStatus("Drawing mode active: click or tap successive points on the map, then press FINISH SECTION LINE.");
+}
+function addSectionPoint(position){
+ if(!drawingMode)return;
+ sectionCoordinates.push({lat:position.lat,lng:position.lng});
+ const marker=L.circleMarker(position,{radius:6,color:"#fff",weight:2,fillColor:"#e60000",fillOpacity:1})
+  .bindTooltip("Section point "+sectionCoordinates.length).addTo(map);
+ sectionMarkers.push(marker);
+ if(sectionLine)map.removeLayer(sectionLine);
+ sectionLine=L.polyline(sectionCoordinates,{color:"#e60000",weight:4,opacity:0.95}).addTo(map);
+ setStatus("Section line points: "+sectionCoordinates.length+". Continue drawing or press FINISH SECTION LINE.");
+}
+function finishDrawing(){
+ if(!drawingMode&&sectionCoordinates.length<2){setStatus("Please draw at least two points.");return;}
+ drawingMode=false;
+ if(map)map.doubleClickZoom.enable();
+ document.getElementById("drawButton").disabled=elevationData.length===0;
+ document.getElementById("finishButton").disabled=true;
+ if(sectionCoordinates.length<2){setStatus("Please draw at least two points.");return;}
+ const length=calculateLineLength(sectionCoordinates);
+ document.getElementById("lineLength").textContent=length.toFixed(1)+" m";
+ setStatus("Section line completed. Length: "+length.toFixed(1)+" metres. Click GENERATE ELEVATION PROFILE.");
+}
+
+function getProjectionDefinition(epsg){
+ const code=Number(epsg);
+ if(code>=32601&&code<=32660)return "+proj=utm +zone="+(code-32600)+" +datum=WGS84 +units=m +no_defs";
+ if(code>=32701&&code<=32760)return "+proj=utm +zone="+(code-32700)+" +south +datum=WGS84 +units=m +no_defs";
+ if(code===3857)return "+proj=merc +a=6378137 +b=6378137 +lat_ts=0 +lon_0=0 +x_0=0 +y_0=0 +k=1 +units=m +nadgrids=@null +no_defs";
+ return "EPSG:"+code;
+}
+function toUTM(lon,lat){
+ const def=getProjectionDefinition(currentProjection);
+ return proj4("EPSG:4326",def,[lon,lat]);
+}
+function calculateLineLength(coords){
+ const line=coords.map(p=>toUTM(p.lng,p.lat));let total=0;
+ for(let i=1;i<line.length;i++){total+=Math.hypot(line[i][0]-line[i-1][0],line[i][1]-line[i-1][1]);}
+ return total;
+}
+function projectPointOnSegment(p,a,b){
+ const dx=b.east-a.east,dy=b.north-a.north,len2=dx*dx+dy*dy;
+ if(len2===0)return null;
+ let t=((p.east-a.east)*dx+(p.north-a.north)*dy)/len2;t=Math.max(0,Math.min(1,t));
+ const x=a.east+t*dx,y=a.north+t*dy;
+ return {t,crossDistance:Math.hypot(p.east-x,p.north-y),alongDistance:t*Math.sqrt(len2)};
+}
+
+function generateProfile(){
+ if(!elevationData.length){alert("Please upload elevation CSV.");return;}
+ if(sectionCoordinates.length<2){alert("Please draw a section line first.");return;}
+ if(drawingMode)finishDrawing();
+ setStatus("Calculating sectional elevation...");
+ let line;
+ try{line=sectionCoordinates.map(p=>{const xy=toUTM(p.lng,p.lat);return {east:xy[0],north:xy[1]};});}
+ catch(err){setStatus("Projection error. Check the UTM EPSG code. "+err.message);return;}
+ const cumulative=[0];
+ for(let i=1;i<line.length;i++)cumulative[i]=cumulative[i-1]+Math.hypot(line[i].east-line[i-1].east,line[i].north-line[i-1].north);
+ const SEARCH_DISTANCE=Math.max(1,Number(document.getElementById("searchDistance").value)||8);
+ const selected=[];
+ elevationData.forEach(p=>{
+  let best=null;
+  for(let j=0;j<line.length-1;j++){
+   const r=projectPointOnSegment(p,line[j],line[j+1]);if(!r)continue;
+   if(best===null||r.crossDistance<best.crossDistance)best={distance:cumulative[j]+r.alongDistance,crossDistance:r.crossDistance};
+  }
+  if(best&&best.crossDistance<=SEARCH_DISTANCE)selected.push({distance:best.distance,elevation:p.elevation,gridID:p.id,longitude:p.lon,latitude:p.lat,crossDistance:best.crossDistance});
+ });
+ selected.sort((a,b)=>a.distance-b.distance);
+ const bins=new Map();
+ selected.forEach(p=>{const station=Math.round(p.distance/10);const old=bins.get(station);if(!old||p.crossDistance<old.crossDistance)bins.set(station,p);});
+ const filtered=Array.from(bins.values()).sort((a,b)=>a.distance-b.distance);
+ if(filtered.length<2){
+  profileData=[];
+  document.getElementById("profilePoints").textContent="0";
+  document.getElementById("addSectionButton").disabled=true;
+  setStatus("Insufficient elevation points within "+SEARCH_DISTANCE+" m of the line. Try increasing the corridor half-width.");
+  return;
+ }
+ profileData=filtered;
+ document.getElementById("profilePoints").textContent=profileData.length.toLocaleString();
+ document.getElementById("addSectionButton").disabled=false;
+ const nameInput=document.getElementById("sectionNameInput").value.trim()||("CS-"+sectionCounter);
+ drawChart(nameInput,profileData);
+ document.getElementById("chartArea").style.display="block";
+ setStatus("Elevation profile generated ("+profileData.length+" points). Click 'ADD CURRENT SECTION TO LIST' to save it for Excel export.");
+ document.getElementById("chartArea").scrollIntoView({behavior:"smooth"});
+}
+
+// ============================================================
+// MULTIPLE CROSS SECTIONS MANAGEMENT & EXCEL (.XLSX) EXPORT
+// ============================================================
+function sanitizeSheetName(name,usedNames){
+ let clean=String(name||"Section").replace(/[\\\/\?\*\[\]:]/g," ").trim();
+ if(!clean)clean="Section";
+ clean=clean.substring(0,28);
+ let candidate=clean, idx=2;
+ while(usedNames.has(candidate.toLowerCase())){
+  candidate=clean.substring(0,25)+"_"+idx;
+  idx++;
+ }
+ usedNames.add(candidate.toLowerCase());
+ return candidate;
+}
+
+function addSectionToList(){
+ if(!profileData.length||!chart){alert("Generate an elevation profile first.");return;}
+ const rawName=document.getElementById("sectionNameInput").value.trim();
+ const name=rawName||("CS-"+sectionCounter);
+ const length=calculateLineLength(sectionCoordinates);
+ const elevs=profileData.map(p=>p.elevation);
+ const minE=Math.min(...elevs), maxE=Math.max(...elevs);
+ const chartImg=chart.toBase64Image("image/png",1);
+
+ savedSections.push({
+  id:Date.now()+Math.random(),
+  name:name,
+  length:length,
+  minElev:minE,
+  maxElev:maxE,
+  coordinates:sectionCoordinates.map(c=>({lat:c.lat,lng:c.lng})),
+  profileData:profileData.map(p=>({...p})),
+  chartImage:chartImg,
+  created:new Date().toISOString()
+ });
+
+ sectionCounter++;
+ document.getElementById("sectionNameInput").value="CS-"+sectionCounter;
+ renderSavedSections();
+ refreshSavedLinesOnMap();
+ setStatus("Saved '"+name+"' ("+profileData.length+" pts). You can now draw another section or click 'EXPORT ALL TO EXCEL'.");
+}
+
+function refreshSavedLinesOnMap(){
+ if(!savedLinesLayer)return;
+ savedLinesLayer.clearLayers();
+ savedSections.forEach(sec=>{
+  const line=L.polyline(sec.coordinates,{color:"#1e8449",weight:3.5,opacity:0.9,dashArray:"6, 4"}).addTo(savedLinesLayer);
+  line.bindTooltip("Saved: "+sec.name+" ("+sec.length.toFixed(1)+" m)",{sticky:true});
+ });
+}
+
+function renderSavedSections(){
+ const listEl=document.getElementById("savedSectionsList");
+ const infoEl=document.getElementById("savedCountInfo");
+ infoEl.innerHTML="Saved sections: <strong>"+savedSections.length+"</strong>";
+ document.getElementById("exportExcelButton").disabled=savedSections.length===0;
+ document.getElementById("clearSavedButton").disabled=savedSections.length===0;
+
+ if(!savedSections.length){
+  listEl.style.display="none";
+  listEl.innerHTML="";
+  return;
+ }
+ listEl.style.display="block";
+ listEl.innerHTML="";
+ savedSections.forEach((sec,idx)=>{
+  const li=document.createElement("li");
+  li.className="saved-item";
+  li.innerHTML=
+   '<div class="saved-item-info"><strong>'+escapeHtml(sec.name)+'</strong>'+
+   sec.length.toFixed(1)+' m &bull; '+sec.profileData.length+' pts</div>'+
+   '<div class="saved-item-actions">'+
+   '<button onclick="viewSavedSection('+idx+')">View</button>'+
+   '<button class="btn-danger" onclick="deleteSavedSection('+idx+')">Del</button>'+
+   '</div>';
+  listEl.appendChild(li);
+ });
+}
+
+function escapeHtml(s){
+ return String(s).replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]));
+}
+
+function viewSavedSection(idx){
+ const sec=savedSections[idx];
+ if(!sec)return;
+ profileData=sec.profileData.map(p=>({...p}));
+ drawChart(sec.name,profileData);
+ document.getElementById("chartArea").style.display="block";
+ document.getElementById("profilePoints").textContent=profileData.length.toLocaleString();
+ document.getElementById("lineLength").textContent=sec.length.toFixed(1)+" m";
+ document.getElementById("chartArea").scrollIntoView({behavior:"smooth"});
+ setStatus("Viewing saved section: "+sec.name);
+}
+
+function deleteSavedSection(idx){
+ const sec=savedSections[idx];
+ if(!sec)return;
+ savedSections.splice(idx,1);
+ renderSavedSections();
+ refreshSavedLinesOnMap();
+ setStatus("Removed saved section '"+sec.name+"'.");
+}
+
+function clearAllSavedSections(){
+ if(!savedSections.length)return;
+ if(!confirm("Remove all saved cross sections from the list?"))return;
+ savedSections=[];
+ sectionCounter=1;
+ document.getElementById("sectionNameInput").value="CS-1";
+ renderSavedSections();
+ refreshSavedLinesOnMap();
+ setStatus("All saved cross sections cleared.");
+}
+
+async function exportAllToExcel(){
+ if(!savedSections.length){alert("Add at least one cross section to the list first.");return;}
+ if(typeof ExcelJS==="undefined"){alert("ExcelJS library did not load. Check your internet connection and reload the page.");return;}
+
+ setStatus("Building Excel workbook with data and graphs...");
+ try{
+  const workbook=new ExcelJS.Workbook();
+  workbook.creator="Elevation Cross Section Tool";
+  workbook.created=new Date();
+
+  const usedNames=new Set(["summary"]);
+
+  // 1. Summary Sheet
+  const sumSheet=workbook.addWorksheet("Summary",{views:[{state:"frozen",ySplit:3}]});
+  sumSheet.mergeCells("A1:G1");
+  const titleCell=sumSheet.getCell("A1");
+  titleCell.value="ELEVATION CROSS SECTIONS SUMMARY";
+  titleCell.font={bold:true,size:14,color:{argb:"FFFFFFFF"}};
+  titleCell.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF174A7E"}};
+  titleCell.alignment={horizontal:"center",vertical:"middle"};
+  sumSheet.getRow(1).height=28;
+
+  sumSheet.getRow(3).values=["Section Name","Length (m)","Profile Points","Min Elev (m)","Max Elev (m)","Relief (m)","Created (ISO)"];
+  sumSheet.getRow(3).font={bold:true,color:{argb:"FFFFFFFF"}};
+  sumSheet.getRow(3).fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF2874A6"}};
+  sumSheet.getRow(3).alignment={horizontal:"center"};
+
+  savedSections.forEach((sec,i)=>{
+   const row=sumSheet.addRow([
+    sec.name,
+    Number(sec.length.toFixed(2)),
+    sec.profileData.length,
+    Number(sec.minElev.toFixed(3)),
+    Number(sec.maxElev.toFixed(3)),
+    Number((sec.maxElev-sec.minElev).toFixed(3)),
+    sec.created
+   ]);
+   if(i%2===1){
+    row.eachCell(c=>{c.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FFF2F6FA"}};});
+   }
+  });
+  [22,14,14,14,14,13,24].forEach((w,i)=>{sumSheet.getColumn(i+1).width=w;});
+
+  // 2. Individual Sheet per Cross Section (Data + Embedded Chart PNG)
+  for(const sec of savedSections){
+   const sheetName=sanitizeSheetName(sec.name,usedNames);
+   const ws=workbook.addWorksheet(sheetName,{views:[{state:"frozen",ySplit:4}]});
+
+   ws.mergeCells("A1:F1");
+   const t=ws.getCell("A1");
+   t.value="Cross Section: "+sec.name;
+   t.font={bold:true,size:13,color:{argb:"FFFFFFFF"}};
+   t.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF174A7E"}};
+   t.alignment={horizontal:"left",vertical:"middle"};
+   ws.getRow(1).height=24;
+
+   ws.mergeCells("A2:F2");
+   ws.getCell("A2").value=
+    "Length: "+sec.length.toFixed(2)+" m | Points: "+sec.profileData.length+
+    " | Min: "+sec.minElev.toFixed(2)+" m | Max: "+sec.maxElev.toFixed(2)+" m | EPSG:"+currentProjection;
+   ws.getCell("A2").font={italic:true,size:10,color:{argb:"FF333333"}};
+
+   const headerRow=ws.getRow(4);
+   headerRow.values=["Distance (m)","Elevation (m)","Grid_ID","Longitude","Latitude","Offset from Line (m)"];
+   headerRow.font={bold:true,color:{argb:"FFFFFFFF"}};
+   headerRow.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF2874A6"}};
+   headerRow.alignment={horizontal:"center"};
+
+   sec.profileData.forEach((p,idx)=>{
+    const r=ws.addRow([
+     Number(p.distance.toFixed(2)),
+     Number(p.elevation.toFixed(3)),
+     p.gridID,
+     Number(p.longitude.toFixed(6)),
+     Number(p.latitude.toFixed(6)),
+     Number(p.crossDistance.toFixed(2))
+    ]);
+    if(idx%2===1){
+     r.eachCell(c=>{c.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FFF2F6FA"}};});
+    }
+   });
+
+   [14,14,14,14,14,19].forEach((w,i)=>{ws.getColumn(i+1).width=w;});
+
+   // Embed the Chart.js PNG image to the right of the data table (Column H)
+   if(sec.chartImage){
+    const imgId=workbook.addImage({base64:sec.chartImage,extension:"png"});
+    ws.addImage(imgId,{
+     tl:{col:7,row:1},
+     ext:{width:720,height:360}
+    });
+   }
+  }
+
+  const buffer=await workbook.xlsx.writeBuffer();
+  const blob=new Blob([buffer],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+  downloadBlob(blob,"Elevation_Cross_Sections.xlsx");
+  setStatus("Exported "+savedSections.length+" cross section(s) with embedded graphs to Elevation_Cross_Sections.xlsx.");
+ }catch(err){
+  console.error(err);
+  setStatus("Excel export failed: "+err.message);
+ }
+}
+
+// ============================================================
+// CONTOUR & BOUNDARY GENERATION FROM THE UPLOADED CSV
+// ============================================================
+function generateContours(){
+ if(!elevationData.length){alert("Please upload the elevation CSV first.");return;}
+ if(typeof d3==="undefined" || !d3.Delaunay){setStatus("Contour library did not load. Check your internet connection and reload the page.");return;}
+
+ const interval=Number(document.getElementById("contourInterval").value);
+ const maxEdge=Number(document.getElementById("contourMaxEdge").value);
+ if(!Number.isFinite(interval)||interval<=0){alert("Enter a positive contour interval.");return;}
+ if(!Number.isFinite(maxEdge)||maxEdge<=0){alert("Enter a positive maximum triangle edge length.");return;}
+
+ if(elevationData.length<3){setStatus("At least three valid elevation points are required for contours.");return;}
+ if(elevationData.length>150000){setStatus("There are more than 150,000 points. Please reduce or split the CSV before contour generation.");return;}
+
+ setStatus("Preparing elevation points, triangulating, and extracting boundary...");
+ const unique=new Map();
+ elevationData.forEach(p=>{
+  const key=Math.round(p.east*100)+":"+Math.round(p.north*100);
+  const old=unique.get(key);
+  if(old){old.zSum+=p.elevation;old.count++;}
+  else unique.set(key,{east:p.east,north:p.north,zSum:p.elevation,count:1});
+ });
+ const pts=Array.from(unique.values()).map(p=>({east:p.east,north:p.north,z:p.zSum/p.count}));
+ if(pts.length<3){setStatus("Not enough unique coordinate points to generate contours.");return;}
+
+ let minZ=Infinity,maxZ=-Infinity;
+ pts.forEach(p=>{minZ=Math.min(minZ,p.z);maxZ=Math.max(maxZ,p.z);});
+ const firstLevel=Math.ceil(minZ/interval)*interval;
+ const lastLevel=Math.floor(maxZ/interval)*interval;
+ const levelCount=Math.floor((lastLevel-firstLevel)/interval)+1;
+ if(!Number.isFinite(levelCount)||levelCount<1){setStatus("No contour level falls within the elevation range. Try a smaller interval.");return;}
+ if(levelCount>250){setStatus("This interval would create "+levelCount+" contour levels. Increase the interval (max 250 levels).");return;}
+
+ try{
+  const delaunay=d3.Delaunay.from(pts,p=>p.east,p=>p.north);
+  const triangles=delaunay.triangles;
+  const segmentsByLevel=new Map();
+  for(let k=0;k<levelCount;k++)segmentsByLevel.set(Number((firstLevel+k*interval).toFixed(6)),[]);
+
+  const edgeCounts=new Map();
+  function addBoundaryEdge(i1,i2){
+   const a=Math.min(i1,i2),b=Math.max(i1,i2),key=a+":"+b;
+   edgeCounts.set(key,(edgeCounts.get(key)||0)+1);
+  }
+  function edgeCross(a,b,level){
+   if(!((a.z<level&&b.z>=level)||(b.z<level&&a.z>=level)))return null;
+   const t=(level-a.z)/(b.z-a.z);
+   return {east:a.east+t*(b.east-a.east),north:a.north+t*(b.north-a.north)};
+  }
+  function pointKey(p){return Math.round(p.east*100)+":"+Math.round(p.north*100);}
+
+  for(let i=0;i<triangles.length;i+=3){
+   const ia=triangles[i],ib=triangles[i+1],ic=triangles[i+2];
+   const a=pts[ia],b=pts[ib],c=pts[ic];
+   const ab=Math.hypot(a.east-b.east,a.north-b.north);
+   const bc=Math.hypot(b.east-c.east,b.north-c.north);
+   const ca=Math.hypot(c.east-a.east,c.north-a.north);
+   if(Math.max(ab,bc,ca)>maxEdge)continue;
+
+   addBoundaryEdge(ia,ib);
+   addBoundaryEdge(ib,ic);
+   addBoundaryEdge(ic,ia);
+
+   const triMin=Math.min(a.z,b.z,c.z),triMax=Math.max(a.z,b.z,c.z);
+   let start=Math.ceil(triMin/interval)*interval,end=Math.floor(triMax/interval)*interval;
+   for(let level=start;level<=end+1e-9;level+=interval){
+    const lv=Number(level.toFixed(6));
+    const list=segmentsByLevel.get(lv);
+    if(!list)continue;
+    const hits=[];
+    [edgeCross(a,b,lv),edgeCross(b,c,lv),edgeCross(c,a,lv)].forEach(h=>{
+     if(h&&!hits.some(q=>pointKey(q)===pointKey(h)))hits.push(h);
+    });
+    if(hits.length===2 && pointKey(hits[0])!==pointKey(hits[1]))list.push(hits);
+   }
+  }
+
+  const projDef=getProjectionDefinition(currentProjection);
+  const boundarySegmentsLatLng=[];
+  edgeCounts.forEach((count,key)=>{
+   if(count===1){
+    const parts=key.split(":");
+    const p1=pts[Number(parts[0])],p2=pts[Number(parts[1])];
+    const ll1=proj4(projDef,"EPSG:4326",[p1.east,p1.north]);
+    const ll2=proj4(projDef,"EPSG:4326",[p2.east,p2.north]);
+    boundarySegmentsLatLng.push([[ll1[1],ll1[0]],[ll2[1],ll2[0]]]);
+   }
+  });
+
+  const features=[],labelPlacements=[];
+  for(const [level,segments] of segmentsByLevel.entries()){
+   const adjacency=new Map();
+   segments.forEach((seg,idx)=>{
+    seg.forEach((p,end)=>{
+     const key=pointKey(p);
+     if(!adjacency.has(key))adjacency.set(key,[]);
+     adjacency.get(key).push({idx,end});
+    });
+   });
+   const used=new Array(segments.length).fill(false),lines=[];
+   function walk(startIdx,startEnd){
+    const coords=[];
+    let idx=startIdx,end=startEnd,current=end===0?segments[idx][0]:segments[idx][1];
+    coords.push(current);
+    while(!used[idx]){
+     used[idx]=true;
+     const next=end===0?segments[idx][1]:segments[idx][0];
+     coords.push(next);
+     const links=adjacency.get(pointKey(next))||[];
+     const candidate=links.find(link=>!used[link.idx]);
+     if(!candidate)break;
+     idx=candidate.idx;end=candidate.end;
+    }
+    if(coords.length>=2)lines.push(coords);
+   }
+   for(let i=0;i<segments.length;i++){
+    if(used[i])continue;
+    const d0=(adjacency.get(pointKey(segments[i][0]))||[]).length;
+    const d1=(adjacency.get(pointKey(segments[i][1]))||[]).length;
+    if(d0!==2)walk(i,0);else if(d1!==2)walk(i,1);
+   }
+   for(let i=0;i<segments.length;i++)if(!used[i])walk(i,0);
+
+   const isMajor=Math.abs(level/(interval*5)-Math.round(level/(interval*5)))<1e-6;
+   const geographicLines=[];
+   lines.forEach(line=>{
+    const coords=line.map(p=>{const ll=proj4(projDef,"EPSG:4326",[p.east,p.north]);return [ll[0],ll[1]];});
+    if(coords.length>=2){
+     geographicLines.push(coords);
+     const cum=[0];
+     for(let i=1;i<line.length;i++)cum.push(cum[i-1]+Math.hypot(line[i].east-line[i-1].east,line[i].north-line[i-1].north));
+     const totalLen=cum[cum.length-1];
+     const LABEL_SPACING=isMajor?220:320;
+     function getPointAtDist(target){
+      for(let i=1;i<cum.length;i++){
+       if(cum[i]>=target){
+        const frac=(target-cum[i-1])/Math.max(1e-6,cum[i]-cum[i-1]);
+        const east=line[i-1].east+frac*(line[i].east-line[i-1].east);
+        const north=line[i-1].north+frac*(line[i].north-line[i-1].north);
+        const ll=proj4(projDef,"EPSG:4326",[east,north]);
+        return [ll[1],ll[0]];
+       }
+      }
+      return [coords[Math.floor(coords.length/2)][1],coords[Math.floor(coords.length/2)][0]];
+     }
+     if(totalLen>=LABEL_SPACING*1.5){
+      const count=Math.min(5,Math.floor(totalLen/LABEL_SPACING));
+      for(let k=1;k<=count;k++)labelPlacements.push({latlng:getPointAtDist((totalLen*k)/(count+1)),level,isMajor});
+     }else if(totalLen>=25||isMajor){
+      labelPlacements.push({latlng:getPointAtDist(totalLen*0.5),level,isMajor});
+     }
+    }
+   });
+   if(geographicLines.length){
+    features.push({type:"Feature",properties:{elevation_m:level,contour_interval_m:interval,type:isMajor?"major_index":"minor"},geometry:{type:"MultiLineString",coordinates:geographicLines}});
+   }
+  }
+
+  if(!features.length){setStatus("No contour lines were produced. Try increasing max triangle edge or changing interval.");return;}
+  clearContours(false);
+  contourGeoJSON={type:"FeatureCollection",features};
+
+  const geoLayer=L.geoJSON(contourGeoJSON,{
+   style:f=>({color:f.properties.type==="major_index"?"#b22222":"#e67e22",weight:f.properties.type==="major_index"?2.6:1.3,opacity:0.92}),
+   onEachFeature:(f,layer)=>layer.bindPopup("<strong>"+(f.properties.type==="major_index"?"Index (Major) Contour":"Intermediate Contour")+"</strong><br>Elevation: <strong>"+Number(f.properties.elevation_m).toFixed(2)+" m</strong><br>Interval: "+f.properties.contour_interval_m+" m")
+  });
+  contourLayer.addLayer(geoLayer);
+
+  labelPlacements.forEach(lp=>{
+   const text=lp.isMajor?"Elev: "+Number(lp.level).toFixed(2)+" m":Number(lp.level).toFixed(2)+" m";
+   const icon=L.divIcon({className:"contour-label-icon",html:'<span class="'+(lp.isMajor?"contour-label-major":"contour-label-minor")+'">'+text+'</span>',iconSize:null});
+   L.marker(lp.latlng,{icon,interactive:false}).addTo(contourLabelLayer);
+  });
+
+  if(boundarySegmentsLatLng.length){
+   L.polyline(boundarySegmentsLatLng,{color:"#0b3d91",weight:3,dashArray:"8, 6",opacity:0.95})
+    .bindPopup("<strong>Selected Area Boundary</strong><br>Max triangle edge: "+maxEdge+" m").addTo(boundaryLayer);
+   boundaryGeoJSON={type:"Feature",properties:{name:"Selected Area Boundary",max_triangle_edge_m:maxEdge},geometry:{type:"MultiLineString",coordinates:boundarySegmentsLatLng.map(s=>s.map(p=>[p[1],p[0]]))}};
+  }
+
+  contourLayer.addTo(map);contourLabelLayer.addTo(map);boundaryLayer.addTo(map);
+  contourVisible=true;boundaryVisible=true;setElevationPointsVisible(false);
+
+  document.getElementById("toggleContourButton").disabled=false;
+  document.getElementById("toggleBoundaryButton").disabled=false;
+  document.getElementById("downloadContourButton").disabled=false;
+  document.getElementById("clearContourButton").disabled=false;
+  document.getElementById("toggleContourButton").textContent="HIDE CONTOURS";
+  document.getElementById("toggleBoundaryButton").textContent="HIDE BOUNDARY";
+
+  const segmentCount=features.reduce((n,f)=>n+f.geometry.coordinates.length,0);
+  setStatus("Generated "+features.length+" elevation levels ("+segmentCount+" polylines, "+labelPlacements.length+" labels) and area boundary. Range: "+minZ.toFixed(2)+" to "+maxZ.toFixed(2)+" m.");
+ }catch(err){
+  console.error(err);
+  setStatus("Contour generation failed: "+err.message);
+ }
+}
+
+function toggleContours(){
+ if(!contourLayer||!contourGeoJSON)return;
+ if(contourVisible){
+  map.removeLayer(contourLayer);map.removeLayer(contourLabelLayer);contourVisible=false;
+  setElevationPointsVisible(true);document.getElementById("toggleContourButton").textContent="SHOW CONTOURS";
+ }else{
+  contourLayer.addTo(map);contourLabelLayer.addTo(map);contourVisible=true;
+  setElevationPointsVisible(false);document.getElementById("toggleContourButton").textContent="HIDE CONTOURS";
+ }
+}
+function toggleBoundary(){
+ if(!boundaryLayer||!boundaryGeoJSON)return;
+ if(boundaryVisible){map.removeLayer(boundaryLayer);boundaryVisible=false;document.getElementById("toggleBoundaryButton").textContent="SHOW BOUNDARY";}
+ else{boundaryLayer.addTo(map);boundaryVisible=true;document.getElementById("toggleBoundaryButton").textContent="HIDE BOUNDARY";}
+}
+function clearContours(showMessage=true){
+ if(contourLayer&&map)map.removeLayer(contourLayer);
+ if(contourLabelLayer&&map)map.removeLayer(contourLabelLayer);
+ if(boundaryLayer&&map)map.removeLayer(boundaryLayer);
+ if(contourLayer)contourLayer.clearLayers();
+ if(contourLabelLayer)contourLabelLayer.clearLayers();
+ if(boundaryLayer)boundaryLayer.clearLayers();
+ setElevationPointsVisible(true);
+ contourGeoJSON=null;boundaryGeoJSON=null;contourVisible=false;boundaryVisible=false;
+ ["toggleContourButton","toggleBoundaryButton","downloadContourButton","clearContourButton"].forEach(id=>document.getElementById(id).disabled=true);
+ document.getElementById("toggleContourButton").textContent="HIDE / SHOW CONTOURS";
+ document.getElementById("toggleBoundaryButton").textContent="HIDE / SHOW BOUNDARY";
+ if(showMessage)setStatus("Contour and boundary layers cleared.");
+}
+function downloadContours(){
+ if(!contourGeoJSON){alert("Generate contours first.");return;}
+ downloadBlob(new Blob([JSON.stringify(contourGeoJSON,null,2)],{type:"application/geo+json;charset=utf-8"}),"Elevation_Contours.geojson");
+}
+
+// ============================================================
+// 3D SURFACE VIEW (PLOTLY.JS TIN MESH3D WITH AUTO EDGE FALLBACK)
+// ============================================================
+function generate3DSurface() {
+ if (!elevationData.length) {
+  alert("Please upload the elevation CSV first.");
+  return;
+ }
+ if (typeof Plotly === "undefined") {
+  setStatus("Plotly 3D library did not load. Check your internet connection and reload the page.");
+  return;
+ }
+ if (typeof d3 === "undefined" || !d3.Delaunay) {
+  setStatus("Delaunay library did not load.");
+  return;
+ }
+
+ let maxEdge = Number(document.getElementById("contourMaxEdge").value) || 35;
+ setStatus("Building 3D terrain surface...");
+
+ const unique = new Map();
+ elevationData.forEach(p => {
+  const key = Math.round(p.east * 100) + ":" + Math.round(p.north * 100);
+  const old = unique.get(key);
+  if (old) {
+   old.zSum += p.elevation;
+   old.count++;
+  } else {
+   unique.set(key, { east: p.east, north: p.north, zSum: p.elevation, count: 1 });
+  }
+ });
+ const pts = Array.from(unique.values()).map(p => ({
+  east: p.east,
+  north: p.north,
+  z: p.zSum / p.count
+ }));
+ if (pts.length < 3) {
+  setStatus("At least 3 unique elevation points are required for a 3D surface.");
+  return;
+ }
+
+ // Shift X, Y to local origin for better WebGL precision
+ let minE = Infinity, maxE = -Infinity, minN = Infinity, maxN = -Infinity, minZ = Infinity, maxZ = -Infinity;
+ pts.forEach(p => {
+  if (p.east < minE) minE = p.east;
+  if (p.east > maxE) maxE = p.east;
+  if (p.north < minN) minN = p.north;
+  if (p.north > maxN) maxN = p.north;
+  if (p.z < minZ) minZ = p.z;
+  if (p.z > maxZ) maxZ = p.z;
+ });
+
+ const delaunay = d3.Delaunay.from(pts, p => p.east, p => p.north);
+ const triangles = delaunay.triangles;
+
+ function buildTriangles(edgeLimit) {
+  const ii = [], jj = [], kk = [];
+  for (let t = 0; t < triangles.length; t += 3) {
+   const ia = triangles[t], ib = triangles[t + 1], ic = triangles[t + 2];
+   const a = pts[ia], b = pts[ib], c = pts[ic];
+   const ab = Math.hypot(a.east - b.east, a.north - b.north);
+   const bc = Math.hypot(b.east - c.east, b.north - c.north);
+   const ca = Math.hypot(c.east - a.east, c.north - a.north);
+   if (Math.max(ab, bc, ca) > edgeLimit) continue;
+   ii.push(ia);
+   jj.push(ib);
+   kk.push(ic);
+  }
+  return { ii, jj, kk };
+ }
+
+ let mesh = buildTriangles(maxEdge);
+
+ // Auto-fallback if maxEdge is too small for the point spacing (e.g. 30m DEM)
+ if (mesh.ii.length === 0) {
+  const maxEdges = [];
+  for (let t = 0; t < triangles.length; t += 3) {
+   const a = pts[triangles[t]], b = pts[triangles[t + 1]], c = pts[triangles[t + 2]];
+   const ab = Math.hypot(a.east - b.east, a.north - b.north);
+   const bc = Math.hypot(b.east - c.east, b.north - c.north);
+   const ca = Math.hypot(c.east - a.east, c.north - a.north);
+   maxEdges.push(Math.max(ab, bc, ca));
+  }
+  maxEdges.sort((a, b) => a - b);
+  const autoEdge = maxEdges[Math.min(maxEdges.length - 1, Math.floor(maxEdges.length * 0.95))] || Infinity;
+  mesh = buildTriangles(autoEdge);
+  maxEdge = autoEdge;
+ }
+
+ const x = pts.map(p => p.east - minE);
+ const y = pts.map(p => p.north - minN);
+ const z = pts.map(p => p.z);
+
+ const colorscale = document.getElementById("surfaceColorscale").value;
+ const traces = [{
+  type: "mesh3d",
+  name: "Terrain Surface",
+  x, y, z,
+  i: mesh.ii, j: mesh.jj, k: mesh.kk,
+  intensity: z,
+  colorscale: colorscale,
+  colorbar: { title: "Elev (m)", len: 0.78 },
+  opacity: 0.98,
+  flatshading: false,
+  lighting: {
+   ambient: 0.55,
+   diffuse: 0.85,
+   specular: 0.15,
+   roughness: 0.6
+  },
+  contour: {
+   show: true,
+   color: "rgba(30, 30, 30, 0.35)",
+   width: 1
+  },
+  hovertemplate: "Rel East: %{x:.1f} m<br>Rel North: %{y:.1f} m<br>Elev: %{z:.2f} m<extra></extra>"
+ }];
+
+ // Overlay saved & current section lines in 3D if checked
+ const showLines = document.getElementById("show3DSections").checked;
+ if (showLines) {
+  const offsetZ = Math.max(0.3, (maxZ - minZ) * 0.025);
+  savedSections.forEach(sec => {
+   if (sec.profileData && sec.profileData.length >= 2) {
+    const sx = [], sy = [], sz = [];
+    sec.profileData.forEach(p => {
+     const xy = toUTM(p.longitude, p.latitude);
+     sx.push(xy[0] - minE);
+     sy.push(xy[1] - minN);
+     sz.push(p.elevation + offsetZ);
+    });
+    traces.push({
+     type: "scatter3d",
+     mode: "lines+markers",
+     name: sec.name,
+     x: sx, y: sy, z: sz,
+     line: { color: "#1e8449", width: 5 },
+     marker: { size: 3, color: "#1e8449" }
+    });
+   }
+  });
+  if (profileData && profileData.length >= 2) {
+   const cx = [], cy = [], cz = [];
+   profileData.forEach(p => {
+    const xy = toUTM(p.longitude, p.latitude);
+    cx.push(xy[0] - minE);
+    cy.push(xy[1] - minN);
+    cz.push(p.elevation + offsetZ);
+   });
+   traces.push({
+    type: "scatter3d",
+    mode: "lines+markers",
+    name: "Current Section",
+    x: cx, y: cy, z: cz,
+    line: { color: "#e60000", width: 6 },
+    marker: { size: 3.5, color: "#e60000" }
+   });
+  }
+ }
+
+ last3DData = { dx: maxE - minE, dy: maxN - minN, dz: Math.max(1, maxZ - minZ) };
+ const exag = Number(document.getElementById("zExaggeration").value) || 8.5;
+ const span = Math.max(last3DData.dx, last3DData.dy, 1);
+
+ const layout = {
+  title: "3D Terrain Surface (Local Origin: E " + minE.toFixed(0) + ", N " + minN.toFixed(0) + ")",
+  margin: { l: 10, r: 10, b: 10, t: 45 },
+  scene: {
+   xaxis: { title: "Easting Offset (m)", gridcolor: "#ddd" },
+   yaxis: { title: "Northing Offset (m)", gridcolor: "#ddd" },
+   zaxis: { title: "Elevation (m)", gridcolor: "#ddd" },
+   aspectmode: "manual",
+   aspectratio: {
+    x: last3DData.dx / span,
+    y: last3DData.dy / span,
+    z: (last3DData.dz / span) * exag
+   },
+   camera: {
+    eye: { x: 1.45, y: 1.45, z: 0.9 }
+   }
+  }
+ };
+
+ document.getElementById("surface3DArea").style.display = "block";
+ Plotly.newPlot("plot3D", traces, layout, { responsive: true });
+ document.getElementById("surface3DArea").scrollIntoView({ behavior: "smooth" });
+ setStatus(
+  "3D surface generated (" + pts.length.toLocaleString() + " vertices, " +
+  mesh.ii.length.toLocaleString() + " triangles, edge limit: " + maxEdge.toFixed(1) + " m)."
+ );
+}
+
+function update3DExaggeration(){
+ const exag=Number(document.getElementById("zExaggeration").value)||8.5;
+ document.getElementById("zExagLabel").textContent=exag.toFixed(1)+"x";
+ if(!last3DData||!document.getElementById("plot3D").data)return;
+ const span=Math.max(last3DData.dx,last3DData.dy,1);
+ Plotly.relayout("plot3D",{
+  "scene.aspectratio.x":last3DData.dx/span,
+  "scene.aspectratio.y":last3DData.dy/span,
+  "scene.aspectratio.z":(last3DData.dz/span)*exag
+ });
+}
+
+function update3DStyle(){
+ if(!document.getElementById("plot3D").data)return;
+ const colorscale=document.getElementById("surfaceColorscale").value;
+ Plotly.restyle("plot3D",{colorscale:colorscale},[0]);
+}
+
+function download3DPNG() {
+ if (!document.getElementById("plot3D").data) {
+  alert("Generate the 3D surface first.");
+  return;
+ }
+ Plotly.downloadImage("plot3D", {
+  format: "png",
+  width: 1400,
+  height: 800,
+  filename: "3D_Terrain_Surface"
+ });
+}
+
+// ============================================================
+// CHART & DOWNLOAD UTILITIES
+// ============================================================
+function drawChart(titleText,data){
+ if(chart)chart.destroy();
+ const t=titleText?"Longitudinal Elevation Profile — "+titleText:"Longitudinal Elevation Profile";
+ document.getElementById("chartTitle").textContent=t.toUpperCase();
+ chart=new Chart(document.getElementById("profileChart").getContext("2d"),{
+  type:"line",
+  data:{datasets:[{label:"Elevation (m)",data:data.map(p=>({x:Number(p.distance.toFixed(2)),y:p.elevation})),borderColor:"#1565C0",backgroundColor:"rgba(21,101,192,0.15)",borderWidth:2,pointRadius:2,fill:true,tension:0}]},
+  options:{responsive:true,maintainAspectRatio:false,parsing:false,plugins:{title:{display:true,text:t},legend:{display:true}},scales:{x:{type:"linear",title:{display:true,text:"Distance along section (m)"}},y:{title:{display:true,text:"Elevation (m)"}}}}
+ });
+}
+function downloadBlob(blob,filename){
+ const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function saveChart(){
+ if(!chart){alert("Generate elevation profile first.");return;}
+ const a=document.createElement("a");a.download="Elevation_Cross_Section.png";a.href=chart.toBase64Image();a.click();
+}
+function downloadProfileCSV(){
+ if(!profileData.length){alert("Generate profile first.");return;}
+ const rows=profileData.map(p=>({Distance_m:p.distance,Elevation_m:p.elevation,Grid_ID:p.gridID,Longitude:p.longitude,Latitude:p.latitude,Offset_from_Line_m:p.crossDistance}));
+ downloadBlob(new Blob([Papa.unparse(rows)],{type:"text/csv;charset=utf-8;"}),"Elevation_Cross_Section.csv");
+}
+function saveSection(){
+ if(sectionCoordinates.length<2&&!savedSections.length){alert("No completed section line available.");return;}
+ const project={projection:currentProjection,currentLine:sectionCoordinates,profileData,savedSections:savedSections.map(({chartImage,...rest})=>rest),contourInterval:contourGeoJSON?Number(document.getElementById("contourInterval").value):null,contours:contourGeoJSON,boundary:boundaryGeoJSON,created:new Date().toISOString()};
+ downloadBlob(new Blob([JSON.stringify(project,null,2)],{type:"application/json"}),"Elevation_Section_Project.json");
+}
+function clearDrawing(showMessage=true){
+ drawingMode=false;sectionCoordinates=[];profileData=[];
+ if(map)map.doubleClickZoom.enable();
+ if(sectionLine&&map){map.removeLayer(sectionLine);sectionLine=null;}
+ sectionMarkers.forEach(m=>{if(map)map.removeLayer(m);});sectionMarkers=[];
+ document.getElementById("drawButton").disabled=elevationData.length===0;
+ document.getElementById("finishButton").disabled=true;
+ document.getElementById("addSectionButton").disabled=true;
+ document.getElementById("lineLength").textContent="0 m";
+ document.getElementById("profilePoints").textContent="0";
+ if(chart){chart.destroy();chart=null;}
+ document.getElementById("chartArea").style.display="none";
+ if(showMessage)setStatus("Current section cleared.");
+}
+</script>
+</body>
+</html>
